@@ -47,16 +47,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         push.onChange = { [weak self] in self?.rebuildMenu() }
-        push.onError = { [weak self] in self?.presentError($0) }
         rebuildMenu()
         requestRefresh()
         // Keeps the status-bar icon current while the menu is closed; the menu
         // contents themselves are refreshed when it opens.
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.requestRefresh()
             }
         }
+        // An open menu runs the run loop in another mode, where a scheduled timer
+        // does not fire, and the menu would show an old state.
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -100,8 +103,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 ($0.submenu?.items.first?.representedObject as? String) == entry.device.udid
             }) else { continue }
             item.title = "\(entry.device.name) — \(Self.stateTitle(for: entry))"
-            if let submenu = item.submenu { push.updateItems(in: submenu, udid: entry.device.udid) }
+            if let submenu = item.submenu {
+                Self.markCurrentState(of: entry, in: submenu)
+                push.updateItems(in: submenu, udid: entry.device.udid)
+            }
         }
+    }
+
+    /// Puts the check mark on the network state that the Simulator is in.
+    private static func markCurrentState(of entry: SimulatorDeviceStatus, in submenu: NSMenu) {
+        let current: Selector?
+        switch (entry.state?.mode, entry.state?.offlineError) {
+        case (.online, _): current = #selector(setOnline(_:))
+        case (.offline, .timedOut): current = #selector(setOfflineTimedOut(_:))
+        case (.offline, .notConnectedToInternet): current = #selector(setOfflineNotConnected(_:))
+        default: current = nil
+        }
+        for item in submenu.items { item.state = item.action != nil && item.action == current ? .on : .off }
     }
 
     private static func stateTitle(for entry: SimulatorDeviceStatus) -> String {
@@ -173,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             submenu.addItem(actionItem(title: "Online", udid: device.udid, action: #selector(setOnline(_:))))
             submenu.addItem(actionItem(title: "Offline — Timed Out", udid: device.udid, action: #selector(setOfflineTimedOut(_:))))
             submenu.addItem(actionItem(title: "Offline — Not Connected to Internet", udid: device.udid, action: #selector(setOfflineNotConnected(_:))))
-            submenu.addItem(.separator())
+            Self.markCurrentState(of: entry, in: submenu)
             push.addItems(to: submenu, udid: device.udid)
             submenu.addItem(.separator())
             submenu.addItem(actionItem(title: "Copy CLI Command", udid: device.udid, action: #selector(copyCLICommand(_:))))

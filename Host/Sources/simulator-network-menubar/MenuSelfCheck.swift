@@ -23,6 +23,14 @@ enum MenuSelfCheck {
         delegate.loadSelfCheckSampleStatuses()
         validate(menu: delegate.buildMenu(), path: "populated", failures: &failures, checked: &checked)
 
+        // The current network state is marked, and an unreadable one marks nothing.
+        for (name, expected) in [("Self Check OK", ["Offline — Timed Out"]), ("Self Check Unreadable", [])] {
+            checked += 1
+            let submenu = delegate.buildMenu().items.first { $0.title.hasPrefix(name) }?.submenu
+            let marked = submenu?.items.filter { $0.state == .on }.map(\.title)
+            if marked != expected { failures.append("\(name): marked \(marked ?? []), expected \(expected)") }
+        }
+
         // The live menu is repopulated in place on every refresh rather than
         // replaced, so repopulating the same menu must be idempotent — a
         // missing removeAllItems would silently append duplicates each cycle.

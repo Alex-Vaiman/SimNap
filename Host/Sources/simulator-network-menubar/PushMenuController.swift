@@ -1,11 +1,13 @@
 import AppKit
 import SimulatorPushHostCore
 
-/// The push items of each Simulator in the menu: the silent push bridge and the
-/// connection to APNs. Both are on for every booted Simulator, until the user
-/// turns the bridge of one off.
+/// The push lines of each Simulator in the menu: the silent push bridge and the
+/// connection to APNs. Both are on for every booted Simulator, so the lines only
+/// show the state.
 @MainActor
-final class PushMenuController: NSObject {
+final class PushMenuController {
+    private enum Line: Int, CaseIterable { case bridge = 1, connection }
+
     private enum Connection {
         case unknown, connected, disconnected, recovering
 
@@ -20,10 +22,8 @@ final class PushMenuController: NSObject {
     }
 
     var onChange: () -> Void = {}
-    var onError: (String) -> Void = { _ in }
 
     private var bridges: [String: PushBridge] = [:]
-    private var turnedOff: Set<String> = []
     /// Simulators that a bridge from outside the menu serves.
     private var servedElsewhere: Set<String> = []
     private var connections: [String: Connection] = [:]
@@ -32,59 +32,39 @@ final class PushMenuController: NSObject {
     // MARK: - Menu
 
     func addItems(to menu: NSMenu, udid: String) {
-        for action in [#selector(toggleBridge(_:)), #selector(reconnect(_:))] {
-            let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
-            item.target = self
-            item.representedObject = udid
-            menu.addItem(item)
+        let divider = NSMenuItem()
+        divider.view = LabeledDivider("Read-only")
+        menu.addItem(divider)
+        for line in Line.allCases {
+            let item = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
+            item.tag = line.rawValue
+            item.isEnabled = false
         }
         updateItems(in: menu, udid: udid)
     }
 
     func updateItems(in menu: NSMenu, udid: String) {
-        for item in menu.items {
-            if item.action == #selector(toggleBridge(_:)) {
-                let isServedElsewhere = servedElsewhere.contains(udid)
-                let state = bridges[udid] != nil ? "Enabled" : isServedElsewhere ? "Used by the CLI" : "Disabled"
-                item.title = "Silent Push Bridge — \(state)"
-                item.isEnabled = bridges[udid] != nil || !isServedElsewhere
-            } else if item.action == #selector(reconnect(_:)) {
-                let connection = connections[udid] ?? .unknown
-                item.title = connection.title
-                // Clicking it reconnects, so it is active only when there is something to fix.
-                item.isEnabled = connection == .disconnected
-            }
-        }
+        let bridge = bridges[udid] != nil ? "Enabled" : servedElsewhere.contains(udid) ? "Used by the CLI" : "Disabled"
+        menu.item(withTag: Line.bridge.rawValue)?.title = "Silent Push Bridge — \(bridge)"
+        menu.item(withTag: Line.connection.rawValue)?.title = (connections[udid] ?? .unknown).title
     }
 
     // MARK: - Bridge
 
-    @objc private func toggleBridge(_ sender: NSMenuItem) {
-        guard let udid = sender.representedObject as? String else { return }
-        if let bridge = bridges.removeValue(forKey: udid) {
-            turnedOff.insert(udid)
-            bridge.stop()
-        } else {
-            turnedOff.remove(udid)
-            start(udid: udid, reportsFailure: true)
-        }
-        onChange()
-    }
-
     /// Called again and again, so it also turns a bridge on again that ended by
     /// itself or that gave way to the CLI.
     func turnOn(udids: [String]) {
-        for udid in udids where bridges[udid] == nil && !turnedOff.contains(udid) {
+        for udid in udids where bridges[udid] == nil {
             if (try? PushBridge.isRunning(udid: udid)) == true {
                 servedElsewhere.insert(udid)
             } else {
                 servedElsewhere.remove(udid)
-                start(udid: udid, reportsFailure: false)
+                start(udid: udid)
             }
         }
     }
 
-    private func start(udid: String, reportsFailure: Bool) {
+    private func start(udid: String) {
         connections[udid] = .unknown
         let bridge = PushBridge(udid: udid, givesWay: true) { [weak self] event in
             guard event.event == .ready else { return }
@@ -93,23 +73,16 @@ final class PushMenuController: NSObject {
         bridges[udid] = bridge
         // `run()` blocks for as long as the bridge is on.
         Thread.detachNewThread { [weak self] in
-            var message: String?
-            do {
-                _ = try bridge.run()
-            } catch {
-                message = String(describing: error)
-            }
-            let failure = reportsFailure ? message : nil
-            Task { @MainActor [weak self] in self?.bridgeEnded(bridge, udid: udid, failure: failure) }
+            // It is tried again a few seconds later, so a failure needs no message.
+            _ = try? bridge.run()
+            Task { @MainActor [weak self] in self?.bridgeEnded(bridge, udid: udid) }
         }
     }
 
-    private func bridgeEnded(_ bridge: PushBridge, udid: String, failure: String?) {
-        // Turned off from the menu, or replaced since.
+    private func bridgeEnded(_ bridge: PushBridge, udid: String) {
         guard bridges[udid] === bridge else { return }
         bridges[udid] = nil
         onChange()
-        if let failure { onError(failure) }
     }
 
     func stopAll() {
@@ -132,11 +105,6 @@ final class PushMenuController: NSObject {
         }
     }
 
-    @objc private func reconnect(_ sender: NSMenuItem) {
-        guard let udid = sender.representedObject as? String else { return }
-        recover(udid: udid, reportsFailure: true)
-    }
-
     private func check(udid: String, recovers: Bool) {
         guard checking.insert(udid).inserted else { return }
         Task {
@@ -144,24 +112,16 @@ final class PushMenuController: NSObject {
             checking.remove(udid)
             guard connections[udid] != .recovering else { return }
             set(isConnected ? .connected : .disconnected, for: udid)
-            if !isConnected, recovers, bridges[udid] != nil { recover(udid: udid, reportsFailure: false) }
+            if !isConnected, recovers, bridges[udid] != nil { recover(udid: udid) }
         }
     }
 
-    private func recover(udid: String, reportsFailure: Bool) {
+    private func recover(udid: String) {
         guard connections[udid] != .recovering else { return }
         set(.recovering, for: udid)
         Task {
-            let failure = await Task.detached { () -> String? in
-                do {
-                    try PushConnection(udid: udid).recover()
-                    return nil
-                } catch {
-                    return String(describing: error)
-                }
-            }.value
-            set(failure == nil ? .connected : .disconnected, for: udid)
-            if let failure, reportsFailure { onError(failure) }
+            let isConnected = await Task.detached { (try? PushConnection(udid: udid).recover()) != nil }.value
+            set(isConnected ? .connected : .disconnected, for: udid)
         }
     }
 

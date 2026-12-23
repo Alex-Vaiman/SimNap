@@ -282,8 +282,7 @@ the push is not delivered, and the Xcode console says so.
 ### The bridge
 
 While the SimNap menu bar app runs, the bridge is on for every booted Simulator.
-To turn it off for one, choose the Simulator in the menu and click **Silent Push
-Bridge**. It stays off until you turn it on again or restart SimNap.
+The menu shows its state for each one. It needs no click.
 
 A script starts its own bridge, to get the report:
 
@@ -319,10 +318,10 @@ and then no push arrives, silent or visible. The menu shows the state of each
 Simulator:
 
 - **APNs — Connected**
-- **APNs — Disconnected**: click it to reconnect.
+- **APNs — Disconnected**: SimNap reconnects it by itself.
 - **APNs — Recovering**
 
-While the bridge is on in the menu, SimNap reconnects by itself, also after the Mac
+While the menu bar app runs, SimNap reconnects by itself, also after the Mac
 slept. The CLI checks the connection once, when it starts. Reconnecting restarts only the Simulator's
 push service, so your app keeps running.
 
@@ -437,7 +436,8 @@ lives under `~/Library/Caches`, not in `TMPDIR`, which is launch-context
 dependent.
 
 Convenience UI over the same `SimulatorNetworkHostCore` the CLI uses — lists
-booted Simulators, lets you toggle each online/offline, and copies the
+booted Simulators, marks the network state of each with a check mark, lets you
+toggle it online/offline, and copies the
 equivalent CLI command. It also has the [Silent Push Bridge](#silent-push-bridge) and the
 APNs status. Not required for anything; the CLI and the package
 are fully functional without it.
