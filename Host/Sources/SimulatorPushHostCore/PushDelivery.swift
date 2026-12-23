@@ -11,7 +11,8 @@ struct PushDelivery {
     let type: String?
     let mailbox: PushMailbox
     let sentAt: Date
-    private var wasDelivered = false
+    /// Whether the app took the message.
+    private(set) var wasDelivered = false
 
     let name: String
 
@@ -29,19 +30,13 @@ struct PushDelivery {
         try FileManager.default.moveItem(at: hidden, to: mailbox.inbox.appendingPathComponent(name))
     }
 
-    /// Whether the app took the message.
-    var wasTaken: Bool {
-        [mailbox.started, mailbox.completed].contains {
-            FileManager.default.fileExists(atPath: $0.appendingPathComponent(name).path)
-        }
-    }
-
     /// What is new since the last call, and whether anything can still change.
     mutating func advance(now: Date = Date()) -> (outcomes: [PushBridge.Event.Kind], isFinished: Bool) {
         let files = FileManager.default
         var outcomes: [PushBridge.Event.Kind] = []
-        let isCompleted = files.fileExists(atPath: mailbox.completed.appendingPathComponent(name).path)
+        // In this order, a message that moves between the two checks is still seen.
         let isStarted = files.fileExists(atPath: mailbox.started.appendingPathComponent(name).path)
+        let isCompleted = files.fileExists(atPath: mailbox.completed.appendingPathComponent(name).path)
 
         if (isStarted || isCompleted) && !wasDelivered {
             wasDelivered = true
@@ -57,8 +52,8 @@ struct PushDelivery {
         do {
             // Fails when the app took the message at this very moment.
             try files.removeItem(at: mailbox.inbox.appendingPathComponent(name))
-        } catch where files.fileExists(atPath: mailbox.root.path) {
-            return (outcomes, age > Self.completionTimeout)
+        } catch where files.fileExists(atPath: mailbox.root.path) && age <= Self.completionTimeout {
+            return (outcomes, false)
         } catch {
             // The app was removed or reinstalled with its data.
         }

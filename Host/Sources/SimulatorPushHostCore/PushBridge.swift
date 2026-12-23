@@ -28,7 +28,8 @@ public final class PushBridge: @unchecked Sendable {
             case completed
             /// No running app took it.
             case notDelivered
-            /// The delegate was called, and did not finish.
+            /// The delegate was called, and did not finish in time or before the
+            /// bridge ended.
             case interrupted
         }
 
@@ -45,12 +46,13 @@ public final class PushBridge: @unchecked Sendable {
     let runID = UUID().uuidString
 
     private static let lockTimeout: TimeInterval = 3
+    private static let finishTimeout: TimeInterval = 2
 
     private let udid: String
     private let bundleID: String?
     private let parser: PushLogParser
     private let onEvent: (Event) -> Void
-    private let queue = DispatchQueue(label: "com.simnap.simulator-push.bridge")
+    let queue = DispatchQueue(label: "com.simnap.simulator-push.bridge")
     private let stream = Process()
     private let stopLock = NSLock()
     private var isStopRequested = false
@@ -114,13 +116,19 @@ public final class PushBridge: @unchecked Sendable {
         defer { timer.cancel() }
         guard try startStream() else { return 0 }
         stream.waitUntilExit()
-        timer.cancel()
-        queue.sync { withdrawPending() }
+        end()
         if let failure = queue.sync(execute: { failure }) { throw failure }
         return stream.terminationStatus
     }
 
-    /// Can be called at any moment, also before `run()` has started the stream.
+    /// The stop comes first: when the stream ended by itself, it also ends a wait
+    /// for APNs on the queue, and a bridge without a stream is never ready.
+    func end() {
+        stop()
+        queue.sync { finishDeliveries() }
+    }
+
+    /// Can be called at any moment and more than once, also before `run()` has started the stream.
     /// When it returns, no app can take a push of this bridge any more.
     public func stop() {
         stopLock.withLock {
@@ -140,7 +148,7 @@ public final class PushBridge: @unchecked Sendable {
         }
     }
 
-    private var wasStopped: Bool {
+    var wasStopped: Bool {
         stopLock.withLock { isStopRequested }
     }
 
@@ -190,7 +198,8 @@ public final class PushBridge: @unchecked Sendable {
             if try !connection.isConnected() { try connection.recover(isCancelled: { self.wasStopped }) }
             if !wasStopped { emit(.ready) }
         } catch {
-            failure = error
+            // After a stop nobody waits for the connection any more.
+            if !wasStopped { failure = error }
             stop()
         }
     }
@@ -200,11 +209,10 @@ public final class PushBridge: @unchecked Sendable {
         nextID += 1
         emit(.complete, app: app, id: id, type: type, payload: String(data: payload, encoding: .utf8))
         do {
-            guard let delivery = try send(id: id, app: app, type: type, payload: payload, to: mailbox(of: app)) else {
+            guard try send(id: id, app: app, type: type, payload: payload, to: mailbox(of: app)) != nil else {
                 emit(.notDelivered, app: app, id: id, type: type)
                 return
             }
-            deliveries.append(delivery)
             try Simctl.run(["notify_post", udid, PushMailbox.darwinNotificationName])
         } catch {
             FileHandle.standardError.write(Data("simnap: push \(id) could not be sent: \(error)\n".utf8))
@@ -218,7 +226,11 @@ public final class PushBridge: @unchecked Sendable {
         try stopLock.withLock {
             guard !isStopRequested else { return nil }
             usedMailboxes[mailbox.root] = mailbox
-            return try PushDelivery(id: id, app: app, type: type, payload: payload, mailbox: mailbox, runID: runID)
+            let delivery = try PushDelivery(
+                id: id, app: app, type: type, payload: payload, mailbox: mailbox, runID: runID
+            )
+            deliveries.append(delivery)
+            return delivery
         }
     }
 
@@ -233,12 +245,17 @@ public final class PushBridge: @unchecked Sendable {
         return mailbox
     }
 
-    /// The stream can also end by itself, and then nothing asked for a stop.
-    private func withdrawPending() {
-        stop()
+    /// Gives every push its last event. After the stop no app can take one any
+    /// more, and an app that already did gets a moment to finish.
+    private func finishDeliveries() {
+        let deadline = Date().addingTimeInterval(Self.finishTimeout)
         advanceDeliveries()
-        for delivery in deliveries where !delivery.wasTaken {
-            emit(.notDelivered, app: delivery.app, id: delivery.id, type: delivery.type)
+        while deliveries.contains(where: \.wasDelivered), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+            advanceDeliveries()
+        }
+        for delivery in deliveries {
+            emit(delivery.wasDelivered ? .interrupted : .notDelivered, app: delivery.app, id: delivery.id, type: delivery.type)
         }
         deliveries = []
     }

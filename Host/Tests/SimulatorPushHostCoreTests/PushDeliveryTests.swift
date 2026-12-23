@@ -4,9 +4,10 @@ import XCTest
 
 final class PushDeliveryTests: XCTestCase {
     private var mailbox: PushMailbox!
-    private let start = Date()
+    private var start = Date()
 
     override func setUp() {
+        start = Date()
         mailbox = PushMailbox(containerURL: FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true))
     }

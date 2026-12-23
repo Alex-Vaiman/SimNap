@@ -287,7 +287,7 @@ One JSON object per line, until you stop it with Ctrl-C:
 | `delivered` | The app delegate was called. |
 | `completed` | The app called the completion handler. |
 | `notDelivered` | No app took it within 5 seconds: it is not running, is in the background, has no bridge library, or does not implement the method. |
-| `interrupted` | The app was called and did not finish within 30 seconds, for example because it crashed. It is never delivered again. |
+| `interrupted` | The app was called and did not finish within 30 seconds, for example because it crashed, or within 2 seconds after the bridge ended. It is never delivered again. |
 
 - `--app <bundle ID>` delivers the pushes of one app only.
 - `--type-path data.type` says where your payload holds its type, so it appears
