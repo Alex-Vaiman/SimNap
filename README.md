@@ -34,7 +34,7 @@ on a device. SimNap takes the push at that point and hands it to your app.
 - **Know what happened:** the CLI reports whether the app got each push and finished
   handling it, so an automated test can check the push itself, not only the screen.
 - **After the Mac sleeps:** a Simulator can stay disconnected from Apple for hours.
-  The menu bar app shows it and reconnects.
+  The menu bar app reconnects it by itself.
 
 [Set up silent pushes](#silent-push-bridge)
 
@@ -281,14 +281,20 @@ the push is not delivered, and the Xcode console says so.
 
 ### The bridge
 
-With SimNap installed, choose the Simulator in the menu and click
-**Silent Push Bridge**. Or in Terminal:
+While the SimNap menu bar app runs, the bridge is on for every booted Simulator.
+To turn it off for one, choose the Simulator in the menu and click **Silent Push
+Bridge**. It stays off until you turn it on again or restart SimNap.
+
+A script starts its own bridge, to get the report:
 
 ```bash
 simnap push-bridge --device <UDID>
 ```
 
-While the bridge is on, it delivers the pushes in place of the app, so each one
+The menu gives way to it, and takes the Simulator back within a few seconds after
+it ends. Meanwhile the menu shows **Used by the CLI**.
+
+While a bridge is on, it delivers the pushes in place of the app, so each one
 still arrives once, and it reports what happened to it. When it is off, the app
 goes back to reading its own pushes. So a push that still waited when the bridge
 ended, and that it reported as `notDelivered`, can still reach the app.
@@ -315,8 +321,8 @@ Simulator:
 - **APNs — Disconnected**: click it to reconnect.
 - **APNs — Recovering**
 
-While the bridge is on in the menu, SimNap reconnects by itself. The CLI checks
-the connection once, when it starts. Reconnecting restarts only the Simulator's
+While the bridge is on in the menu, SimNap reconnects by itself, also after the Mac
+slept. The CLI checks the connection once, when it starts. Reconnecting restarts only the Simulator's
 push service, so your app keeps running.
 
 ### What the CLI prints
@@ -363,7 +369,8 @@ One JSON object per line, until you stop it with Ctrl-C:
   messages for that service. Apple can change that log in a new iOS version. The
   bridge then reports `unreadable`, or nothing at all.
 - The first launch on a Simulator restarts its push service once, for that setting.
-- One bridge for each Simulator, so that no push is delivered twice.
+- One bridge for each Simulator, so that no push is delivered twice. A second CLI
+  bridge for the same Simulator ends with an error.
 
 ## CLI
 

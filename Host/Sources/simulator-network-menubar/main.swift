@@ -304,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .success(let statuses):
                 self.statuses = statuses
                 hasLoadedSnapshot = true
+                push.turnOn(udids: statuses.map(\.device.udid))
                 push.keepConnected()
                 refreshError = nil
             case .failure(let message):

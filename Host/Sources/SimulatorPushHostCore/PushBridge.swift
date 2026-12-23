@@ -1,4 +1,5 @@
 import Foundation
+import notify
 import SimulatorNetworkHostCore
 import SimulatorPushCore
 
@@ -45,11 +46,12 @@ public final class PushBridge: @unchecked Sendable {
     /// complete a push of this one. The menu runs many bridges in one process.
     let runID = UUID().uuidString
 
-    private static let lockTimeout: TimeInterval = 3
+    private static let lockTimeout: TimeInterval = 5
     private static let finishTimeout: TimeInterval = 2
 
     private let udid: String
     private let bundleID: String?
+    private let givesWay: Bool
     private let parser: PushLogParser
     private let onEvent: (Event) -> Void
     let queue = DispatchQueue(label: "com.simnap.simulator-push.bridge")
@@ -69,17 +71,27 @@ public final class PushBridge: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
 
     /// Without a `bundleID` the pushes of every app are delivered. `wait` is how
-    /// long a push waits for its app to come to the foreground.
+    /// long a push waits for its app to come to the foreground. A bridge that
+    /// `givesWay` ends when another one wants the same Simulator.
     public init(
         udid: String, bundleID: String? = nil, typePath: String? = nil,
-        wait: TimeInterval = SimulatorPush.defaultWait, onEvent: @escaping (Event) -> Void
+        wait: TimeInterval = SimulatorPush.defaultWait, givesWay: Bool = false,
+        onEvent: @escaping (Event) -> Void
     ) {
         self.udid = udid
         self.bundleID = bundleID
         self.wait = max(wait, SimulatorPush.minimumWait)
+        self.givesWay = givesWay
         self.onEvent = onEvent
         parser = PushLogParser(typePath: typePath)
     }
+
+    /// Whether a bridge runs for this Simulator, in this process or in another.
+    public static func isRunning(udid: String) throws -> Bool {
+        PushBridgeLock.isHeld(file: PushBridgeLock.file(udid: udid, in: try SimNapSupportDirectory.locks()))
+    }
+
+    private var requestName: String { "com.simnap.push-bridge.request.\(udid)" }
 
     /// Runs until `stop()`. Returns the exit code of the log stream, so a stream
     /// that ends by itself is not mistaken for a quiet one.
@@ -89,14 +101,20 @@ public final class PushBridge: @unchecked Sendable {
         }
         lock = open(PushBridgeLock.file(udid: udid, in: try SimNapSupportDirectory.locks()).path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         defer { close(lock) }
-        // A bridge that was just turned off needs a moment to end.
+        // A bridge that was just turned off, or that gives way, needs a moment to end.
         let deadline = Date().addingTimeInterval(Self.lockTimeout)
         while flock(lock, LOCK_EX | LOCK_NB) != 0 {
             guard lock >= 0, Date() < deadline else { throw PushBridgeError.alreadyRunning(udid) }
             guard !wasStopped else { return 0 }
+            if !givesWay { notify_post(requestName) }
             Thread.sleep(forTimeInterval: 0.1)
         }
         PushBridgeLock.clear(lock: lock)
+        var request = NOTIFY_TOKEN_INVALID
+        if givesWay {
+            notify_register_dispatch(requestName, &request, .global()) { [weak self] _ in self?.stop() }
+        }
+        defer { notify_cancel(request) }
 
         let output = Pipe()
         stream.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")

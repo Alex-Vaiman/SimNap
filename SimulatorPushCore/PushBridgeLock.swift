@@ -31,6 +31,14 @@ public enum PushBridgeLock {
         write("", to: lock)
     }
 
+    /// Whether a bridge holds the lock, for any app.
+    public static func isHeld(file: URL) -> Bool {
+        let lock = open(file.path, O_RDONLY | O_CLOEXEC)
+        guard lock >= 0 else { return false }
+        defer { close(lock) }
+        return flock(lock, LOCK_SH | LOCK_NB) != 0
+    }
+
     /// Whether a bridge delivers a push that arrived at `date`. An app that was
     /// paused can read a push from before the bridge, which the bridge never saw.
     static func isServed(_ bundleID: String, at date: Date, file: URL) -> Bool {

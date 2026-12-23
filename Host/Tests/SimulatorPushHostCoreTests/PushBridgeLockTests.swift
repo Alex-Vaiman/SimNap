@@ -27,10 +27,12 @@ final class PushBridgeLockTests: XCTestCase {
 
     func testTheAppDeliversItsOwnPushesUnlessARunningBridgeServesIt() {
         XCTAssertFalse(isServed())
+        XCTAssertFalse(PushBridgeLock.isHeld(file: file))
 
         let lock = open(file.path, O_CREAT | O_RDWR, 0o600)
         XCTAssertEqual(flock(lock, LOCK_EX | LOCK_NB), 0)
         XCTAssertFalse(isServed(), "a bridge that is still starting")
+        XCTAssertTrue(PushBridgeLock.isHeld(file: file))
         PushBridgeLock.serve(nil, lock: lock)
         XCTAssertTrue(isServed())
         PushBridgeLock.serve("com.example.other", lock: lock)
