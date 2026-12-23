@@ -74,6 +74,21 @@ final class PushBridgeTests: XCTestCase {
         XCTAssertEqual(mailbox.pendingNames(), [])
     }
 
+    func testAPushStillWaitsForTheAppWhenTheMenuGivesWay() throws {
+        let menu = PushBridge(udid: "A", givesWay: true) { _ in }
+        let expired = Date(timeIntervalSinceNow: -1)
+        try mailbox.send(Data("{}".utf8), name: "expired.json", expiresAt: expired)
+        let finished = try menu.send(id: 1, app: "app", type: "T", payload: Data("{}".utf8), to: mailbox)
+        let waiting = try XCTUnwrap(try menu.send(id: 2, app: "app", type: "T", payload: Data("{}".utf8), to: mailbox))
+        try move(finished, from: mailbox.inbox, to: mailbox.completed)
+
+        menu.end()
+        PushBridge.removeLeftovers(in: mailbox)
+        XCTAssertEqual(mailbox.pendingNames(), [waiting.name])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: mailbox.inbox.path), [waiting.name])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mailbox.completed.path))
+    }
+
     func testAPushThatWasReadBeforeTheStopIsNotSentAfterIt() throws {
         XCTAssertNotNil(try send(1))
         bridge.stop()

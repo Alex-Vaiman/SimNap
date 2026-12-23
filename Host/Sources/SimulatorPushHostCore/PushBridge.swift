@@ -72,7 +72,8 @@ public final class PushBridge: @unchecked Sendable {
 
     /// Without a `bundleID` the pushes of every app are delivered. `wait` is how
     /// long a push waits for its app to come to the foreground. A bridge that
-    /// `givesWay` ends when another one wants the same Simulator.
+    /// `givesWay` ends when another one wants the same Simulator, and leaves its
+    /// waiting pushes for the app.
     public init(
         udid: String, bundleID: String? = nil, typePath: String? = nil,
         wait: TimeInterval = SimulatorPush.defaultWait, givesWay: Bool = false,
@@ -152,11 +153,13 @@ public final class PushBridge: @unchecked Sendable {
     }
 
     /// Can be called at any moment and more than once, also before `run()` has started the stream.
-    /// When it returns, no app can take a push of this bridge any more.
+    /// When it returns, no app can take a push of this bridge any more, except of one that `givesWay`.
     public func stop() {
         stopLock.withLock {
             isStopRequested = true
-            for mailbox in usedMailboxes.values { mailbox.removeWaiting(sentBy: runID) }
+            if !givesWay {
+                for mailbox in usedMailboxes.values { mailbox.removeWaiting(sentBy: runID) }
+            }
             if stream.isRunning { stream.terminate() }
         }
     }
@@ -266,11 +269,19 @@ public final class PushBridge: @unchecked Sendable {
     private func mailbox(of app: String) throws -> PushMailbox {
         let path = try Simctl.run(["get_app_container", udid, app, "data"])
         let mailbox = PushMailbox(containerURL: URL(fileURLWithPath: path, isDirectory: true))
-        // Leftovers of an earlier bridge would be delivered as new, or reused.
-        if !deliveries.contains(where: { $0.mailbox.root == mailbox.root }) {
-            try? FileManager.default.removeItem(at: mailbox.root)
-        }
+        if !deliveries.contains(where: { $0.mailbox.root == mailbox.root }) { Self.removeLeftovers(in: mailbox) }
         return mailbox
+    }
+
+    /// Removes what earlier bridges left, except the pushes that still wait for the app.
+    static func removeLeftovers(in mailbox: PushMailbox) {
+        let files = FileManager.default
+        try? files.removeItem(at: mailbox.started)
+        try? files.removeItem(at: mailbox.completed)
+        let waiting = Set(mailbox.pendingNames())
+        for name in (try? files.contentsOfDirectory(atPath: mailbox.inbox.path)) ?? [] where !waiting.contains(name) {
+            try? files.removeItem(at: mailbox.inbox.appendingPathComponent(name))
+        }
     }
 
     /// Gives every push its last event. After the stop no app can take one any

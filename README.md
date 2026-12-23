@@ -292,7 +292,8 @@ simnap push-bridge --device <UDID>
 ```
 
 The menu gives way to it, and takes the Simulator back within a few seconds after
-it ends. Meanwhile the menu shows **Used by the CLI**.
+it ends. Meanwhile the menu shows **Used by the CLI**. A push that already waited
+for its app still reaches it.
 
 While a bridge is on, it delivers the pushes in place of the app, so each one
 still arrives once, and it reports what happened to it. When it is off, the app
