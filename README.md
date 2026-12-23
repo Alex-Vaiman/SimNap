@@ -139,7 +139,7 @@ https://github.com/Alex-Vaiman/SimNap.git
 ```
 
 Select the `SimulatorNetworkCore` product and use version `1.0.1` or later. For silent pushes, select
-`SimulatorPushCore` too.
+`SimulatorPushCore` too, from version `1.3.0`.
 For a manifest-based project:
 
 ```swift
@@ -290,7 +290,11 @@ simnap push-bridge --device <UDID>
 
 While the bridge is on, it delivers the pushes in place of the app, so each one
 still arrives once, and it reports what happened to it. When it is off, the app
-goes back to reading its own pushes.
+goes back to reading its own pushes. So a push that still waited when the bridge
+ended, and that it reported as `notDelivered`, can still reach the app.
+
+Use the same version of SimNap on the Mac and of the package. They need 1.3.0 or
+later together.
 
 ### Without a change in the app
 
