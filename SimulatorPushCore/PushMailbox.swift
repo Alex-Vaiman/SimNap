@@ -29,6 +29,14 @@ public struct PushMailbox: Sendable {
         }
     }
 
+    /// Takes back the messages of one bridge that the app did not take yet.
+    public func removeWaiting(sentBy runID: String) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: inbox.path)) ?? []
+        for name in names where name.contains(runID) {
+            try? FileManager.default.removeItem(at: inbox.appendingPathComponent(name))
+        }
+    }
+
     /// Names in delivery order. Hidden files are messages still being written.
     /// An old message was left by a bridge that is gone, so it is not delivered.
     public func pendingNames(now: Date = Date()) -> [String] {

@@ -29,9 +29,11 @@ struct PushDelivery {
         try FileManager.default.moveItem(at: hidden, to: mailbox.inbox.appendingPathComponent(name))
     }
 
-    /// Takes the message back, unless the app already took it.
-    func withdraw() -> Bool {
-        (try? FileManager.default.removeItem(at: mailbox.inbox.appendingPathComponent(name))) != nil
+    /// Whether the app took the message.
+    var wasTaken: Bool {
+        [mailbox.started, mailbox.completed].contains {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent(name).path)
+        }
     }
 
     /// What is new since the last call, and whether anything can still change.

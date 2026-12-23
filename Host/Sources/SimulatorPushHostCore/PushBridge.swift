@@ -44,6 +44,8 @@ public final class PushBridge: @unchecked Sendable {
     /// complete a push of this one. The menu runs many bridges in one process.
     let runID = UUID().uuidString
 
+    private static let lockTimeout: TimeInterval = 3
+
     private let udid: String
     private let bundleID: String?
     private let parser: PushLogParser
@@ -52,10 +54,11 @@ public final class PushBridge: @unchecked Sendable {
     private let stream = Process()
     private let stopLock = NSLock()
     private var isStopRequested = false
+    /// Every mailbox that this bridge wrote to.
+    private var usedMailboxes: [URL: PushMailbox] = [:]
     private var buffer = Data()
     private var isPrepared = false
     private var failure: Error?
-    private var hasEnded = false
     private var nextID = 1
     private var seenMessageIDs: Set<String> = []
     private var deliveries: [PushDelivery] = []
@@ -77,7 +80,13 @@ public final class PushBridge: @unchecked Sendable {
         }
         let lock = open(try SimNapSupportDirectory.locks().appendingPathComponent("\(udid).push.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         defer { close(lock) }
-        guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw PushBridgeError.alreadyRunning(udid) }
+        // A bridge that was just turned off needs a moment to end.
+        let deadline = Date().addingTimeInterval(Self.lockTimeout)
+        while flock(lock, LOCK_EX | LOCK_NB) != 0 {
+            guard lock >= 0, Date() < deadline else { throw PushBridgeError.alreadyRunning(udid) }
+            guard !wasStopped else { return 0 }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
 
         let output = Pipe()
         stream.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
@@ -112,9 +121,11 @@ public final class PushBridge: @unchecked Sendable {
     }
 
     /// Can be called at any moment, also before `run()` has started the stream.
+    /// When it returns, no app can take a push of this bridge any more.
     public func stop() {
         stopLock.withLock {
             isStopRequested = true
+            for mailbox in usedMailboxes.values { mailbox.removeWaiting(sentBy: runID) }
             if stream.isRunning { stream.terminate() }
         }
     }
@@ -143,7 +154,7 @@ public final class PushBridge: @unchecked Sendable {
     }
 
     private func handle(_ line: Data) {
-        guard !hasEnded else { return }
+        guard !wasStopped else { return }
         guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
             // The stream announces its filter in plain text once it is running.
             if !isPrepared, line.starts(with: Data("Filtering".utf8)) {
@@ -189,13 +200,25 @@ public final class PushBridge: @unchecked Sendable {
         nextID += 1
         emit(.complete, app: app, id: id, type: type, payload: String(data: payload, encoding: .utf8))
         do {
-            deliveries.append(
-                try PushDelivery(id: id, app: app, type: type, payload: payload, mailbox: mailbox(of: app), runID: runID)
-            )
+            guard let delivery = try send(id: id, app: app, type: type, payload: payload, to: mailbox(of: app)) else {
+                emit(.notDelivered, app: app, id: id, type: type)
+                return
+            }
+            deliveries.append(delivery)
             try Simctl.run(["notify_post", udid, PushMailbox.darwinNotificationName])
         } catch {
             FileHandle.standardError.write(Data("simnap: push \(id) could not be sent: \(error)\n".utf8))
             if deliveries.last?.id != id { emit(.notDelivered, app: app, id: id, type: type) }
+        }
+    }
+
+    /// Nil when the bridge was stopped. The lock covers the decision and the
+    /// write, so a stop finds every message that was written.
+    func send(id: Int, app: String, type: String?, payload: Data, to mailbox: PushMailbox) throws -> PushDelivery? {
+        try stopLock.withLock {
+            guard !isStopRequested else { return nil }
+            usedMailboxes[mailbox.root] = mailbox
+            return try PushDelivery(id: id, app: app, type: type, payload: payload, mailbox: mailbox, runID: runID)
         }
     }
 
@@ -210,12 +233,11 @@ public final class PushBridge: @unchecked Sendable {
         return mailbox
     }
 
-    /// A stopped bridge delivers nothing more, also not in the seconds that a
-    /// message may still wait.
+    /// The stream can also end by itself, and then nothing asked for a stop.
     private func withdrawPending() {
+        stop()
         advanceDeliveries()
-        hasEnded = true
-        for delivery in deliveries where delivery.withdraw() {
+        for delivery in deliveries where !delivery.wasTaken {
             emit(.notDelivered, app: delivery.app, id: delivery.id, type: delivery.type)
         }
         deliveries = []

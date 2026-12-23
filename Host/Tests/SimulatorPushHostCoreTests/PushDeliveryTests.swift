@@ -42,15 +42,6 @@ final class PushDeliveryTests: XCTestCase {
         XCTAssertTrue(last.isFinished)
     }
 
-    func testAWithdrawnMessageIsNotPendingAndATakenOneStays() throws {
-        let waiting = try send(1)
-        let taken = try send(2)
-        try move(taken.name, from: mailbox.inbox, to: mailbox.started)
-        XCTAssertTrue(waiting.withdraw())
-        XCTAssertFalse(taken.withdraw())
-        XCTAssertEqual(mailbox.pendingNames(), [])
-    }
-
     /// Both bridges are of one process, as when the menu turns it off and on.
     func testALateCompletionOfAnEarlierBridgeDoesNotCompleteANewPush() throws {
         let old = try send(runID: PushBridge(udid: "A") { _ in }.runID)
