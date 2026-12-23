@@ -40,6 +40,10 @@ public final class PushBridge: @unchecked Sendable {
         public let time: Double
     }
 
+    /// The app can finish a push of an earlier bridge late, and that must never
+    /// complete a push of this one. The menu runs many bridges in one process.
+    let runID = UUID().uuidString
+
     private let udid: String
     private let bundleID: String?
     private let parser: PushLogParser
@@ -49,6 +53,7 @@ public final class PushBridge: @unchecked Sendable {
     private var buffer = Data()
     private var isPrepared = false
     private var failure: Error?
+    private var hasEnded = false
     private var nextID = 1
     private var seenMessageIDs: Set<String> = []
     private var deliveries: [PushDelivery] = []
@@ -98,6 +103,7 @@ public final class PushBridge: @unchecked Sendable {
         try stream.run()
         stream.waitUntilExit()
         timer.cancel()
+        queue.sync { withdrawPending() }
         if let failure = queue.sync(execute: { failure }) { throw failure }
         return stream.terminationStatus
     }
@@ -116,6 +122,7 @@ public final class PushBridge: @unchecked Sendable {
     }
 
     private func handle(_ line: Data) {
+        guard !hasEnded else { return }
         guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
             // The stream announces its filter in plain text once it is running.
             if !isPrepared, line.starts(with: Data("Filtering".utf8)) {
@@ -162,7 +169,7 @@ public final class PushBridge: @unchecked Sendable {
         emit(.complete, app: app, id: id, type: type, payload: String(data: payload, encoding: .utf8))
         do {
             deliveries.append(
-                try PushDelivery(id: id, app: app, type: type, payload: payload, mailbox: mailbox(of: app))
+                try PushDelivery(id: id, app: app, type: type, payload: payload, mailbox: mailbox(of: app), runID: runID)
             )
             try Simctl.run(["notify_post", udid, PushMailbox.darwinNotificationName])
         } catch {
@@ -180,6 +187,17 @@ public final class PushBridge: @unchecked Sendable {
             try? FileManager.default.removeItem(at: mailbox.root)
         }
         return mailbox
+    }
+
+    /// A stopped bridge delivers nothing more, also not in the seconds that a
+    /// message may still wait.
+    private func withdrawPending() {
+        advanceDeliveries()
+        hasEnded = true
+        for delivery in deliveries where delivery.withdraw() {
+            emit(.notDelivered, app: delivery.app, id: delivery.id, type: delivery.type)
+        }
+        deliveries = []
     }
 
     private func advanceDeliveries() {

@@ -6,10 +6,6 @@ struct PushDelivery {
     /// iOS gives an app 30 seconds to finish a background push.
     static let completionTimeout: TimeInterval = 30
 
-    /// Unique to this process. The app can finish a push of an earlier bridge
-    /// late, and that must never complete a push of this one.
-    private static let run = UUID().uuidString
-
     let id: Int
     let app: String
     let type: String?
@@ -19,9 +15,9 @@ struct PushDelivery {
 
     let name: String
 
-    init(id: Int, app: String, type: String?, payload: Data, mailbox: PushMailbox, run: String = Self.run, now: Date = Date()) throws {
+    init(id: Int, app: String, type: String?, payload: Data, mailbox: PushMailbox, runID: String, now: Date = Date()) throws {
         self.id = id
-        name = "\(run)-\(String(format: "%06d", id)).json"
+        name = "\(runID)-\(String(format: "%06d", id)).json"
         self.app = app
         self.type = type
         self.mailbox = mailbox
@@ -31,6 +27,11 @@ struct PushDelivery {
         let hidden = mailbox.inbox.appendingPathComponent(".\(name)")
         try payload.write(to: hidden)
         try FileManager.default.moveItem(at: hidden, to: mailbox.inbox.appendingPathComponent(name))
+    }
+
+    /// Takes the message back, unless the app already took it.
+    func withdraw() -> Bool {
+        (try? FileManager.default.removeItem(at: mailbox.inbox.appendingPathComponent(name))) != nil
     }
 
     /// What is new since the last call, and whether anything can still change.
