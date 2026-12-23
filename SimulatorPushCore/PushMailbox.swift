@@ -10,6 +10,9 @@ import Foundation
 public struct PushMailbox: Sendable {
     public static let darwinNotificationName = "com.simnap.simulator-push.message"
 
+    /// How long a message waits for the app. After that the host withdraws it.
+    public static let deliveryTimeout: TimeInterval = 5
+
     public let root: URL
 
     public init(containerURL: URL) {
@@ -27,8 +30,14 @@ public struct PushMailbox: Sendable {
     }
 
     /// Names in delivery order. Hidden files are messages still being written.
-    public func pendingNames() -> [String] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: inbox.path)) ?? []
-        return names.filter { !$0.hasPrefix(".") }.sorted()
+    /// An old message was left by a bridge that is gone, so it is not delivered.
+    public func pendingNames(now: Date = Date()) -> [String] {
+        let files = FileManager.default
+        let names = (try? files.contentsOfDirectory(atPath: inbox.path)) ?? []
+        return names.filter { name in
+            let attributes = try? files.attributesOfItem(atPath: inbox.appendingPathComponent(name).path)
+            guard !name.hasPrefix("."), let sentAt = attributes?[.modificationDate] as? Date else { return false }
+            return now.timeIntervalSince(sentAt) <= Self.deliveryTimeout
+        }.sorted()
     }
 }

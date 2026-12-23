@@ -3,9 +3,12 @@ import SimulatorPushCore
 
 /// Follows one message through the app's mailbox. A message is never sent twice.
 struct PushDelivery {
-    static let deliveryTimeout: TimeInterval = 5
     /// iOS gives an app 30 seconds to finish a background push.
     static let completionTimeout: TimeInterval = 30
+
+    /// Unique to this process. The app can finish a push of an earlier bridge
+    /// late, and that must never complete a push of this one.
+    private static let run = UUID().uuidString
 
     let id: Int
     let app: String
@@ -14,10 +17,11 @@ struct PushDelivery {
     let sentAt: Date
     private var wasDelivered = false
 
-    var name: String { String(format: "%06d.json", id) }
+    let name: String
 
-    init(id: Int, app: String, type: String?, payload: Data, mailbox: PushMailbox, now: Date = Date()) throws {
+    init(id: Int, app: String, type: String?, payload: Data, mailbox: PushMailbox, run: String = Self.run, now: Date = Date()) throws {
         self.id = id
+        name = "\(run)-\(String(format: "%06d", id)).json"
         self.app = app
         self.type = type
         self.mailbox = mailbox
@@ -46,7 +50,7 @@ struct PushDelivery {
         if wasDelivered {
             return age > Self.completionTimeout ? (outcomes + [.interrupted], true) : (outcomes, false)
         }
-        guard age > Self.deliveryTimeout else { return (outcomes, false) }
+        guard age > PushMailbox.deliveryTimeout else { return (outcomes, false) }
         do {
             // Fails when the app took the message at this very moment.
             try files.removeItem(at: mailbox.inbox.appendingPathComponent(name))

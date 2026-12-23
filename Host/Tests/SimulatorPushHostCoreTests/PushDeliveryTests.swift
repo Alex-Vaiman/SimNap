@@ -15,8 +15,8 @@ final class PushDeliveryTests: XCTestCase {
         try? FileManager.default.removeItem(at: mailbox.root)
     }
 
-    private func send(_ id: Int = 1) throws -> PushDelivery {
-        try PushDelivery(id: id, app: "app", type: "T", payload: Data("{}".utf8), mailbox: mailbox, now: start)
+    private func send(_ id: Int = 1, run: String = "run") throws -> PushDelivery {
+        try PushDelivery(id: id, app: "app", type: "T", payload: Data("{}".utf8), mailbox: mailbox, run: run, now: start)
     }
 
     private func move(_ name: String, from: URL, to: URL) throws {
@@ -25,7 +25,7 @@ final class PushDeliveryTests: XCTestCase {
 
     func testMessagesAreReadInTheOrderTheyWereSent() throws {
         for id in [2, 10, 1] { _ = try send(id) }
-        XCTAssertEqual(mailbox.pendingNames(), ["000001.json", "000002.json", "000010.json"])
+        XCTAssertEqual(mailbox.pendingNames(), ["run-000001.json", "run-000002.json", "run-000010.json"])
     }
 
     func testADeliveredAndCompletedMessageIsReportedOnce() throws {
@@ -40,6 +40,22 @@ final class PushDeliveryTests: XCTestCase {
         let last = delivery.advance(now: start)
         XCTAssertEqual(last.outcomes, [.completed])
         XCTAssertTrue(last.isFinished)
+    }
+
+    func testALateCompletionOfAnEarlierBridgeDoesNotCompleteANewPush() throws {
+        let old = try send(run: "old")
+        try move(old.name, from: mailbox.inbox, to: mailbox.started)
+        var new = try send(run: "new")
+        try move(new.name, from: mailbox.inbox, to: mailbox.started)
+
+        try move(old.name, from: mailbox.started, to: mailbox.completed)
+        XCTAssertEqual(new.advance(now: start).outcomes, [.delivered])
+    }
+
+    func testAMessageLeftByABridgeThatIsGoneIsNotPending() throws {
+        _ = try send()
+        XCTAssertEqual(mailbox.pendingNames(now: start.addingTimeInterval(4)).count, 1)
+        XCTAssertEqual(mailbox.pendingNames(now: start.addingTimeInterval(6)), [])
     }
 
     func testAMessageThatNoAppTookIsWithdrawn() throws {

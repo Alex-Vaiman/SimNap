@@ -39,9 +39,9 @@ public struct PushConnection: Sendable {
         // lsof fails when nothing matches.
         let sockets = try? SimulatorNetworkHostCore.run(
             executable: "/usr/sbin/lsof",
-            arguments: ["-nP", "-a", "-p", "\(pid)", "-iTCP", "-sTCP:ESTABLISHED", "-t"]
+            arguments: ["-nP", "-a", "-p", "\(pid)", "-iTCP", "-sTCP:ESTABLISHED", "-Fn"]
         )
-        return sockets?.isEmpty == false
+        return Self.hasPushServer(in: sockets ?? "")
     }
 
     /// Restarts the push service and waits until it is connected.
@@ -57,6 +57,23 @@ public struct PushConnection: Sendable {
     static func restartService(udid: String) throws {
         try Simctl.run(["spawn", udid, "launchctl", "kickstart", "-k", service])
     }
+
+    /// The service can have other connections, for example to fetch its settings.
+    /// Apple's push servers answer on port 5223, or on 443 when a network blocks
+    /// it, and then only an address of Apple's push network counts.
+    /// https://support.apple.com/102266
+    static func hasPushServer(in lsofOutput: String) -> Bool {
+        lsofOutput.split(separator: "\n").contains { line in
+            guard line.hasPrefix("n"), let arrow = line.range(of: "->") else { return false }
+            let remote = line[arrow.upperBound...]
+            if remote.hasSuffix(":5223") { return true }
+            return remote.hasSuffix(":443") && pushNetworks.contains(where: remote.hasPrefix)
+        }
+    }
+
+    private static let pushNetworks = [
+        "17.", "[2620:149:a44:", "[2403:300:a42:", "[2403:300:a51:", "[2a01:b740:a42:"
+    ]
 
     static func isTrusted(startedAt: Date, lastWake: Date) -> Bool {
         startedAt > lastWake
