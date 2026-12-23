@@ -14,7 +14,7 @@ public enum PushBridgeError: Error, CustomStringConvertible {
 }
 
 /// Reads the silent pushes that reach one Simulator and hands them to its apps.
-/// Its state is used only on `queue`.
+/// Its state is used only on `queue`, except what `stopLock` guards.
 public final class PushBridge: @unchecked Sendable {
     public struct Event: Encodable, Equatable {
         public enum Kind: String, Encodable {
@@ -50,6 +50,8 @@ public final class PushBridge: @unchecked Sendable {
     private let onEvent: (Event) -> Void
     private let queue = DispatchQueue(label: "com.simnap.simulator-push.bridge")
     private let stream = Process()
+    private let stopLock = NSLock()
+    private var isStopRequested = false
     private var buffer = Data()
     private var isPrepared = false
     private var failure: Error?
@@ -100,7 +102,8 @@ public final class PushBridge: @unchecked Sendable {
         timer.resume()
         self.timer = timer
 
-        try stream.run()
+        defer { timer.cancel() }
+        guard try startStream() else { return 0 }
         stream.waitUntilExit()
         timer.cancel()
         queue.sync { withdrawPending() }
@@ -108,8 +111,26 @@ public final class PushBridge: @unchecked Sendable {
         return stream.terminationStatus
     }
 
+    /// Can be called at any moment, also before `run()` has started the stream.
     public func stop() {
-        if stream.isRunning { stream.terminate() }
+        stopLock.withLock {
+            isStopRequested = true
+            if stream.isRunning { stream.terminate() }
+        }
+    }
+
+    /// False when the bridge was stopped first. The lock covers the start, so a
+    /// stop comes either before it or when there is a stream to end.
+    func startStream() throws -> Bool {
+        try stopLock.withLock {
+            guard !isStopRequested else { return false }
+            try stream.run()
+            return true
+        }
+    }
+
+    private var wasStopped: Bool {
+        stopLock.withLock { isStopRequested }
     }
 
     private func receive(_ data: Data) {
@@ -155,8 +176,8 @@ public final class PushBridge: @unchecked Sendable {
         do {
             try LongLogMessages.enable(udid: udid)
             let connection = PushConnection(udid: udid)
-            if try !connection.isConnected() { try connection.recover() }
-            emit(.ready)
+            if try !connection.isConnected() { try connection.recover(isCancelled: { self.wasStopped }) }
+            if !wasStopped { emit(.ready) }
         } catch {
             failure = error
             stop()

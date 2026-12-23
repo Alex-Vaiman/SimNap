@@ -44,11 +44,12 @@ public struct PushConnection: Sendable {
         return Self.hasPushServer(in: sockets ?? "")
     }
 
-    /// Restarts the push service and waits until it is connected.
-    public func recover() throws {
+    /// Restarts the push service and waits until it is connected, or until the
+    /// caller no longer needs it.
+    public func recover(isCancelled: () -> Bool = { false }) throws {
         try Self.restartService(udid: udid)
         let deadline = Date().addingTimeInterval(Self.timeout)
-        while try !isConnected() {
+        while try !isCancelled() && !isConnected() {
             guard Date() < deadline else { throw PushConnectionError.notConnected(udid) }
             Thread.sleep(forTimeInterval: 0.5)
         }
