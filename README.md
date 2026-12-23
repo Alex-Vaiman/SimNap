@@ -1,7 +1,7 @@
 # SimNap
 
 <p align="center">
-  <strong>Deterministic offline testing and app-aware reachability for iOS Simulator.</strong><br>
+  <strong>Offline testing, app-aware reachability and real silent pushes for iOS Simulator.</strong><br>
   Toggle one Simulator from the menu bar or CLI and every integrated app reacts immediately.
 </p>
 
@@ -25,6 +25,8 @@ including an app that cold-launches while the Simulator is already offline.
   `notConnectedToInternet`, not a UI-only reachability flag.
 - **App-aware reachability:** observe the same simulated network state that
   controls the app's requests, with an optional real-connectivity probe.
+- **Real silent pushes:** the Simulator receives them and iOS drops them. The
+  [Silent Push Bridge](#silent-push-bridge) hands them to your app.
 - **One-line app integration:** call `SimulatorNetwork.start()` at launch.
 - **Two control surfaces:** use the `simnap` CLI or the optional menu bar app.
 - **Tested end to end:** the verification suite drives real processes and real
@@ -72,11 +74,15 @@ macOS-only code.
   (Foundation only). Owns runtime lifecycle, state reconciliation, the
   offline-only `URLProtocol` interceptor. This is the product
   you add to an app: `.package(url: ".../SimNap", ...)`.
+  It also has `SimulatorPushCore`, a separate product for the Silent Push
+  Bridge. An app that does not need pushes does not link it.
 - **`Host/Package.swift`** — macOS-only tooling, built and run separately
   (`cd Host && swift build`). Depends on the root package locally for the
   shared model types.
   - `SimulatorNetworkHostCore` — Simulator discovery, per-Simulator
     locking, persisted-state read/write, the Darwin wake-up.
+  - `SimulatorPushHostCore` — reads the pushes, delivers them, and keeps the
+    Simulator connected to APNs.
   - `simnap` — the CLI.
   - `simulator-network-menubar` — an optional macOS status-bar app.
 - **`Demo/SimNapDemo`** — a throwaway iOS app exercising the root package
@@ -186,6 +192,121 @@ the same code path:
 let isReachable = appReachability.isReachable && SimulatorNetwork.isReachable
 ```
 
+## Silent Push Bridge
+
+A silent push (`content-available: 1` with no alert, sound or badge) that your
+server sends does reach the Simulator. iOS then drops it, and the Simulator's
+log says why: "Content-available push notifications are only supported
+on-device". So code that depends on silent pushes, such as a background refresh
+of a list, never runs in the Simulator.
+
+The bridge reads the push that arrived and calls the same method of your app
+delegate that iOS calls on a device:
+
+```text
+your server -> APNs -> Simulator -> SimNap -> application(_:didReceiveRemoteNotification:fetchCompletionHandler:)
+```
+
+It is the real push from your server, with its real content. You do not need
+test automation to use it: run the app from Xcode as usual and turn the bridge on.
+
+### Set it up
+
+1. Your app must already receive visible pushes in the Simulator. That needs
+   iOS 16 or later, and a Mac with Apple silicon or a T2 chip.
+2. Add the `SimulatorPushCore` product to the app, and start it at launch:
+
+   ```swift
+   #if targetEnvironment(simulator)
+   import SimulatorPushCore
+   #endif
+
+   func application(
+       _ application: UIApplication,
+       didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+   ) -> Bool {
+       #if targetEnvironment(simulator)
+       SimulatorPush.start()
+       #endif
+       return true
+   }
+   ```
+
+   It does nothing until the bridge is on.
+3. Turn the bridge on: in the SimNap menu, choose the Simulator and click
+   **Silent Push Bridge**. Or in Terminal:
+
+   ```bash
+   simnap push-bridge --device <UDID>
+   ```
+4. Keep the app in the foreground and send a silent push from your server.
+
+The app delegate needs no change. If it does not implement the method, the
+push is reported as `notDelivered`.
+
+### Without a change in the app
+
+A test runner can load the library into the app when it launches it:
+
+```bash
+SIMCTL_CHILD_DYLD_INSERT_LIBRARIES="$(simnap push-library)" \
+  xcrun simctl launch <UDID> <bundle ID>
+```
+
+### The connection to APNs
+
+After the Mac sleeps, the Simulator can stay disconnected from APNs for hours,
+and then no push arrives, silent or visible. The menu shows the state of each
+Simulator:
+
+- **APNs — Connected**
+- **APNs — Disconnected**: click it to reconnect.
+- **APNs — Recovering**
+
+While the bridge is on in the menu, SimNap reconnects by itself. The CLI checks
+the connection once, when it starts. Reconnecting restarts only the Simulator's
+push service, so your app keeps running.
+
+### What the CLI prints
+
+One JSON object per line, until you stop it with Ctrl-C:
+
+```json
+{"event":"ready","time":1798034000.1}
+{"app":"com.example.app","event":"complete","id":1,"payload":"{...}","time":1798034010.2,"type":"TaskChanged"}
+{"app":"com.example.app","event":"delivered","id":1,"time":1798034010.7,"type":"TaskChanged"}
+{"app":"com.example.app","event":"completed","id":1,"time":1798034010.8,"type":"TaskChanged"}
+```
+
+| Event | Meaning |
+| --- | --- |
+| `ready` | The Simulator is connected to APNs, and its pushes are seen. |
+| `complete` | A silent push arrived and all of its content was read. |
+| `incomplete` | Only its type was read. It is not delivered. |
+| `unreadable` | Content is missing, and so is the type. It is not delivered. |
+| `delivered` | The app delegate was called. |
+| `completed` | The app called the completion handler. |
+| `notDelivered` | No app took it within 5 seconds: it is not running, is in the background, has no bridge library, or does not implement the method. |
+| `interrupted` | The app was called and did not finish within 30 seconds, for example because it crashed. It is never delivered again. |
+
+- `--app <bundle ID>` delivers the pushes of one app only.
+- `--type-path data.type` says where your payload holds its type, so it appears
+  in `type`. A field that holds JSON as text can be part of the path.
+
+### Limits
+
+- Only for an app in the foreground. It does not wake a suspended or closed app,
+  so check background delivery on a real device.
+- Top-level numbers and booleans of the payload arrive as strings.
+  `aps.content-available` is an integer. The content of a field that holds JSON
+  as text does not change.
+- The bridge is independent of the offline mode: pushes also arrive while the
+  Simulator is simulated offline.
+- It reads the log of the Simulator's push service, and turns on long log
+  messages for that service. Apple can change that log in a new iOS version. The
+  bridge then reports `unreadable`, or nothing at all.
+- One bridge for each Simulator, so that no push is delivered twice.
+
 ## CLI
 
 ```bash
@@ -251,7 +372,8 @@ dependent.
 
 Convenience UI over the same `SimulatorNetworkHostCore` the CLI uses — lists
 booted Simulators, lets you toggle each online/offline, and copies the
-equivalent CLI command. Not required for anything; the CLI and the package
+equivalent CLI command. It also has the [Silent Push Bridge](#silent-push-bridge) and the
+APNs status. Not required for anything; the CLI and the package
 are fully functional without it.
 
 The menu header shows the running version, so which build is installed is
@@ -353,6 +475,10 @@ tap coordinates involved.
 
 ## How it works
 
+- A silent push is one file in the app's own container. The folder it is in is
+  its state, `inbox`, `started`, then `completed`, and it only moves forward. The
+  app moves it to `started` before it calls the delegate, so a crash can never
+  cause a second delivery. The Darwin notification only wakes the app.
 - Persisted state lives in one JSON record under a package-owned key in the
   target Simulator's global defaults domain, written via
   `simctl spawn <udid> defaults write NSGlobalDomain ...`. This is

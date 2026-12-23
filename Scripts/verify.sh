@@ -438,8 +438,13 @@ assert_eq "raw Network.framework traffic is NOT gated (succeeds while offline)" 
 echo
 log "=== E. Simulator isolation ==="
 
-RUNTIME=$(xcrun simctl list runtimes -j | jq -r '.runtimes | map(select(.isAvailable)) | .[0].identifier')
-SECOND_UDID=$(xcrun simctl create "$SECOND_SIM_NAME" "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro" "$RUNTIME")
+# The newest iOS, and an iPhone that it says it supports: a fixed model does not
+# exist for every version.
+read -r RUNTIME DEVICE_TYPE < <(xcrun simctl list runtimes -j | jq -r '
+  .runtimes | map(select(.isAvailable and .platform == "iOS"))
+  | max_by(.version | split(".") | map(tonumber))
+  | "\(.identifier) \(.supportedDeviceTypes | map(select(.productFamily == "iPhone")) | .[0].identifier)"')
+SECOND_UDID=$(xcrun simctl create "$SECOND_SIM_NAME" "$DEVICE_TYPE" "$RUNTIME")
 # Isolation between two Simulators means nothing if both names resolve to one.
 [ -n "$SECOND_UDID" ] || abort "could not create $SECOND_SIM_NAME"
 [ "$SECOND_UDID" != "$PRIMARY_UDID" ] || abort "the second Simulator resolved to the primary ($PRIMARY_UDID)"

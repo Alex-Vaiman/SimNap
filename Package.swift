@@ -8,9 +8,11 @@ let package = Package(
         .macOS(.v12)
     ],
     products: [
-        .library(name: "SimulatorNetworkCore", targets: ["SimulatorNetworkCore"])
+        .library(name: "SimulatorNetworkCore", targets: ["SimulatorNetworkCore"]),
+        .library(name: "SimulatorPushCore", targets: ["SimulatorPushCore"])
     ],
     targets: [
-        .target(name: "SimulatorNetworkCore", path: "SimulatorNetworkCore")
+        .target(name: "SimulatorNetworkCore", path: "SimulatorNetworkCore"),
+        .target(name: "SimulatorPushCore", path: "SimulatorPushCore")
     ]
 )

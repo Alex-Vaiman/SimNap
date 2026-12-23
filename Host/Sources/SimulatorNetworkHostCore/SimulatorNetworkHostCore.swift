@@ -59,6 +59,15 @@ public protocol SimulatorNetworkHostControlling {
 public final class SimulatorNetworkHostCore: SimulatorNetworkHostControlling {
     public init() {}
 
+    @discardableResult
+    public static func runSimctl(_ arguments: [String]) throws -> String {
+        try SimulatorDiscovery.runSimctl(arguments)
+    }
+
+    public static func run(executable: String, arguments: [String]) throws -> String {
+        try SimulatorDiscovery.run(executable: executable, arguments: arguments)
+    }
+
     public func bootedDevices() throws -> [SimulatorDevice] {
         try SimulatorDiscovery.bootedDevices()
     }

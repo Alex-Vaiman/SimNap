@@ -22,10 +22,25 @@ let package = Package(
                 .product(name: "SimulatorNetworkCore", package: "SimNap")
             ]
         ),
+        .target(
+            name: "SimulatorPushHostCore",
+            dependencies: [
+                "SimulatorNetworkHostCore",
+                .product(name: "SimulatorPushCore", package: "SimNap")
+            ]
+        ),
+        .testTarget(
+            name: "SimulatorPushHostCoreTests",
+            dependencies: [
+                "SimulatorPushHostCore",
+                .product(name: "SimulatorPushCore", package: "SimNap")
+            ]
+        ),
         .executableTarget(
             name: "simnap",
             dependencies: [
                 "SimulatorNetworkHostCore",
+                "SimulatorPushHostCore",
                 .product(name: "SimulatorNetworkCore", package: "SimNap"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser")
             ]
@@ -34,6 +49,7 @@ let package = Package(
             name: "simulator-network-menubar",
             dependencies: [
                 "SimulatorNetworkHostCore",
+                "SimulatorPushHostCore",
                 .product(name: "SimulatorNetworkCore", package: "SimNap")
             ]
         )

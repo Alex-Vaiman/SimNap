@@ -9,7 +9,7 @@ struct SimulatorNetworkCLI: ParsableCommand {
         commandName: "simnap",
         abstract: "Deterministic application-level network control for cooperating iOS Simulator apps.",
         version: SimNapVersion.current,
-        subcommands: [Offline.self, Online.self, Status.self, Devices.self]
+        subcommands: [Offline.self, Online.self, Status.self, Devices.self, PushBridgeCommand.self, PushLibrary.self]
     )
 }
 

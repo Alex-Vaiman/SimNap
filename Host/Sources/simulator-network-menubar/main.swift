@@ -1,6 +1,7 @@
 import AppKit
 import SimulatorNetworkCore
 import SimulatorNetworkHostCore
+import SimulatorPushHostCore
 
 private enum SnapshotResult: Sendable {
     case success([SimulatorDeviceStatus])
@@ -38,12 +39,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// would do nothing. That is why "Copy CLI Command" silently failed.
     private var isMenuOpen = false
     private var needsRebuildWhenClosed = false
+    private let push = PushMenuController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         menu.delegate = self
         statusItem.menu = menu
+        push.onChange = { [weak self] in self?.rebuildMenu() }
+        push.onError = { [weak self] in self?.presentError($0) }
         rebuildMenu()
         requestRefresh()
         // Keeps the status-bar icon current while the menu is closed; the menu
@@ -55,11 +59,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        push.stopAll()
+    }
+
     /// Refreshing when the menu opens is what makes a manual "Refresh" item
     /// unnecessary: what you see is fetched because you looked at it.
     func menuWillOpen(_ menu: NSMenu) {
         isMenuOpen = true
         requestRefresh()
+        push.refresh(udids: statuses.map(\.device.udid))
     }
 
     func menuDidClose(_ menu: NSMenu) {
@@ -91,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 ($0.submenu?.items.first?.representedObject as? String) == entry.device.udid
             }) else { continue }
             item.title = "\(entry.device.name) — \(Self.stateTitle(for: entry))"
+            if let submenu = item.submenu { push.updateItems(in: submenu, udid: entry.device.udid) }
         }
     }
 
@@ -163,6 +173,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             submenu.addItem(actionItem(title: "Online", udid: device.udid, action: #selector(setOnline(_:))))
             submenu.addItem(actionItem(title: "Offline — Timed Out", udid: device.udid, action: #selector(setOfflineTimedOut(_:))))
             submenu.addItem(actionItem(title: "Offline — Not Connected to Internet", udid: device.udid, action: #selector(setOfflineNotConnected(_:))))
+            submenu.addItem(.separator())
+            push.addItems(to: submenu, udid: device.udid)
             submenu.addItem(.separator())
             submenu.addItem(actionItem(title: "Copy CLI Command", udid: device.udid, action: #selector(copyCLICommand(_:))))
             item.submenu = submenu
@@ -292,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .success(let statuses):
                 self.statuses = statuses
                 hasLoadedSnapshot = true
+                push.keepConnected()
                 refreshError = nil
             case .failure(let message):
                 refreshError = message

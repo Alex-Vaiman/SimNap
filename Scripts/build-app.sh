@@ -128,6 +128,8 @@ cp "$BIN_DIR/simnap" "$APP/Contents/MacOS/simnap-cli"
 ICON_SOURCE="$ROOT/Resources/AppIcon.icns"
 [ -f "$ICON_SOURCE" ] || die "Resources/AppIcon.icns is missing"
 cp "$ICON_SOURCE" "$APP/Contents/Resources/AppIcon.icns"
+"$ROOT/Scripts/build-push-library.sh" "$APP/Contents/Resources" >/dev/null 2>&1 \
+  || die "the push library does not build"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
