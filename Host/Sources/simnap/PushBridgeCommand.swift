@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import SimulatorPushCore
 import SimulatorPushHostCore
 
 struct PushBridgeCommand: ParsableCommand {
@@ -9,8 +10,8 @@ struct PushBridgeCommand: ParsableCommand {
         discussion: """
         Runs until it is interrupted, and prints one JSON object per line: 'ready', then for each \
         silent push 'complete', 'incomplete' or 'unreadable', and for a complete one 'delivered' and \
-        'completed', or 'notDelivered' or 'interrupted'. The app must be in the foreground \
-        and call SimulatorPush.start(), or be launched with libSimulatorPush.dylib. iOS delivers visible pushes by itself.
+        'completed', or 'notDelivered' or 'interrupted'. A push waits until the app is in \
+        the foreground. The app must call SimulatorPush.start(), or be launched with libSimulatorPush.dylib. iOS delivers visible pushes by itself.
         """
     )
 
@@ -23,10 +24,13 @@ struct PushBridgeCommand: ParsableCommand {
     @Option(name: .customLong("type-path"), help: "Where the payload holds the type of the push, for example data.type.")
     var typePath: String?
 
+    @Option(help: "Seconds that a push waits for its app to come to the foreground.")
+    var wait: Double = SimulatorPush.defaultWait
+
     func run() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let bridge = PushBridge(udid: device, bundleID: app, typePath: typePath) { event in
+        let bridge = PushBridge(udid: device, bundleID: app, typePath: typePath, wait: wait) { event in
             guard let line = try? encoder.encode(event) else { return }
             FileHandle.standardOutput.write(line + Data("\n".utf8))
         }

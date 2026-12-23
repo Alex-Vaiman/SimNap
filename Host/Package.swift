@@ -42,6 +42,7 @@ let package = Package(
                 "SimulatorNetworkHostCore",
                 "SimulatorPushHostCore",
                 .product(name: "SimulatorNetworkCore", package: "SimNap"),
+                .product(name: "SimulatorPushCore", package: "SimNap"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser")
             ]
         ),

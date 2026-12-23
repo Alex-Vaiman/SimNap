@@ -57,7 +57,9 @@ public final class PushBridge: @unchecked Sendable {
     private let stopLock = NSLock()
     private var isStopRequested = false
     /// Every mailbox that this bridge wrote to.
+    private let wait: TimeInterval
     private var usedMailboxes: [URL: PushMailbox] = [:]
+    private var lock: Int32 = -1
     private var buffer = Data()
     private var isPrepared = false
     private var failure: Error?
@@ -66,10 +68,15 @@ public final class PushBridge: @unchecked Sendable {
     private var deliveries: [PushDelivery] = []
     private var timer: DispatchSourceTimer?
 
-    /// Without a `bundleID` the pushes of every app are delivered.
-    public init(udid: String, bundleID: String? = nil, typePath: String? = nil, onEvent: @escaping (Event) -> Void) {
+    /// Without a `bundleID` the pushes of every app are delivered. `wait` is how
+    /// long a push waits for its app to come to the foreground.
+    public init(
+        udid: String, bundleID: String? = nil, typePath: String? = nil,
+        wait: TimeInterval = SimulatorPush.defaultWait, onEvent: @escaping (Event) -> Void
+    ) {
         self.udid = udid
         self.bundleID = bundleID
+        self.wait = wait
         self.onEvent = onEvent
         parser = PushLogParser(typePath: typePath)
     }
@@ -80,7 +87,7 @@ public final class PushBridge: @unchecked Sendable {
         guard try SimulatorNetworkHostCore().bootedDevices().contains(where: { $0.udid == udid }) else {
             throw HostCoreError.deviceNotBooted(udid)
         }
-        let lock = open(try SimNapSupportDirectory.locks().appendingPathComponent("\(udid).push.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        lock = open(PushBridgeLock.file(udid: udid, in: try SimNapSupportDirectory.locks()).path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         defer { close(lock) }
         // A bridge that was just turned off needs a moment to end.
         let deadline = Date().addingTimeInterval(Self.lockTimeout)
@@ -89,13 +96,11 @@ public final class PushBridge: @unchecked Sendable {
             guard !wasStopped else { return 0 }
             Thread.sleep(forTimeInterval: 0.1)
         }
+        PushBridgeLock.clear(lock: lock)
 
         let output = Pipe()
         stream.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        stream.arguments = [
-            "simctl", "spawn", udid, "log", "stream", "--style", "ndjson", "--predicate",
-            "process == \"apsd\" AND eventMessage CONTAINS \"Received message for enabled topic\""
-        ]
+        stream.arguments = ["simctl", "spawn", udid] + PushLogParser.logArguments
         stream.standardOutput = output
         stream.standardError = FileHandle.nullDevice
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -192,8 +197,12 @@ public final class PushBridge: @unchecked Sendable {
     /// Only after the stream runs, because pushes that waited at Apple arrive as
     /// soon as the push service connects.
     private func prepare() {
+        PushBridgeLock.serve(bundleID, lock: lock)
         do {
-            try LongLogMessages.enable(udid: udid)
+            let home = try Simctl.run(["getenv", udid, "HOME"])
+            if try LongLogMessages.enable(simulatorHome: URL(fileURLWithPath: home, isDirectory: true)) {
+                try PushConnection.restartService(udid: udid)
+            }
             let connection = PushConnection(udid: udid)
             if try !connection.isConnected() { try connection.recover(isCancelled: { self.wasStopped }) }
             if !wasStopped { emit(.ready) }
@@ -227,7 +236,8 @@ public final class PushBridge: @unchecked Sendable {
             guard !isStopRequested else { return nil }
             usedMailboxes[mailbox.root] = mailbox
             let delivery = try PushDelivery(
-                id: id, app: app, type: type, payload: payload, mailbox: mailbox, runID: runID
+                id: id, app: app, type: type, payload: payload, mailbox: mailbox, runID: runID,
+                expiresAt: Date().addingTimeInterval(wait)
             )
             deliveries.append(delivery)
             return delivery

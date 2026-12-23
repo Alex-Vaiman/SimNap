@@ -1,3 +1,4 @@
+#if targetEnvironment(simulator) || os(macOS)
 import Foundation
 
 /// One push as the Simulator's push service logged it.
@@ -19,6 +20,12 @@ public enum CapturedPush: Equatable {
 /// back as strings. `aps.content-available` is restored to an integer. Values
 /// inside a field that is itself a JSON string keep their types.
 public struct PushLogParser {
+    /// What prints the pushes of a Simulator, one JSON object per line.
+    public static let logArguments = [
+        "log", "stream", "--style", "ndjson", "--predicate",
+        "process == \"apsd\" AND eventMessage CONTAINS \"Received message for enabled topic\""
+    ]
+
     private let typePath: [String]
 
     /// `typePath` is where the type is, for example `data.type`. A step into a
@@ -111,3 +118,4 @@ public struct PushLogParser {
         return .incomplete(type: String(String(remaining)[range]))
     }
 }
+#endif

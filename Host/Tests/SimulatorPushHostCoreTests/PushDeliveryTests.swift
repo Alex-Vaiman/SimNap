@@ -17,7 +17,7 @@ final class PushDeliveryTests: XCTestCase {
     }
 
     private func send(_ id: Int = 1, runID: String = "run") throws -> PushDelivery {
-        try PushDelivery(id: id, app: "app", type: "T", payload: Data("{}".utf8), mailbox: mailbox, runID: runID, now: start)
+        try PushDelivery(id: id, app: "app", type: "T", payload: Data("{}".utf8), mailbox: mailbox, runID: runID, expiresAt: start.addingTimeInterval(60))
     }
 
     private func move(_ name: String, from: URL, to: URL) throws {
@@ -56,13 +56,13 @@ final class PushDeliveryTests: XCTestCase {
 
     func testAMessageLeftByABridgeThatIsGoneIsNotPending() throws {
         _ = try send()
-        XCTAssertEqual(mailbox.pendingNames(now: start.addingTimeInterval(4)).count, 1)
-        XCTAssertEqual(mailbox.pendingNames(now: start.addingTimeInterval(6)), [])
+        XCTAssertEqual(mailbox.pendingNames(now: start.addingTimeInterval(59)).count, 1)
+        XCTAssertEqual(mailbox.pendingNames(now: start.addingTimeInterval(61)), [])
     }
 
     func testAMessageThatNoAppTookIsWithdrawn() throws {
         var delivery = try send()
-        let result = delivery.advance(now: start.addingTimeInterval(6))
+        let result = delivery.advance(now: start.addingTimeInterval(61))
         XCTAssertEqual(result.outcomes, [.notDelivered])
         XCTAssertTrue(result.isFinished)
         XCTAssertEqual(mailbox.pendingNames(), [])
@@ -71,8 +71,11 @@ final class PushDeliveryTests: XCTestCase {
     func testADeliveryThatDidNotFinishIsInterruptedAndNeverPendingAgain() throws {
         var delivery = try send()
         try move(delivery.name, from: mailbox.inbox, to: mailbox.started)
-        let result = delivery.advance(now: start.addingTimeInterval(31))
-        XCTAssertEqual(result.outcomes, [.delivered, .interrupted])
+        // The app came back late, and then has the whole 30 seconds.
+        XCTAssertEqual(delivery.advance(now: start.addingTimeInterval(50)).outcomes, [.delivered])
+        XCTAssertEqual(delivery.advance(now: start.addingTimeInterval(79)).outcomes, [])
+        let result = delivery.advance(now: start.addingTimeInterval(81))
+        XCTAssertEqual(result.outcomes, [.interrupted])
         XCTAssertTrue(result.isFinished)
         XCTAssertEqual(mailbox.pendingNames(), [])
     }

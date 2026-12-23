@@ -1,13 +1,24 @@
 import Foundation
 
 /// Hands the silent pushes that iOS drops in the Simulator to the app's own
-/// delegate, as a device does. `simnap push-bridge` supplies them.
+/// delegate, as a device does. It works with this package alone. While SimNap's
+/// bridge is on for the app, the bridge supplies them and reports each delivery.
 public enum SimulatorPush {
-    /// Does nothing on a physical device, and nothing until the bridge runs.
-    /// Not needed when the library is loaded into the app at launch.
-    public static func start() {
+    /// How long a push waits when the app is in the background: 5 minutes.
+    public static let defaultWait: TimeInterval = 5 * 60
+
+    /// Does nothing on a physical device. Not needed when the library is loaded
+    /// into the app at launch.
+    ///
+    /// A push that arrives while the app is in the background is delivered when the
+    /// app returns to the foreground, unless more than `wait` seconds passed. For a
+    /// push that comes from the bridge, the bridge decides.
+    public static func start(wait: TimeInterval = defaultWait) {
         #if canImport(UIKit) && targetEnvironment(simulator)
-        DispatchQueue.main.async { PushReceiver.shared.start() }
+        // Also once when the library is loaded into an app that has the package.
+        guard getenv("SIMNAP_PUSH_STARTED") == nil else { return }
+        setenv("SIMNAP_PUSH_STARTED", "1", 1)
+        DispatchQueue.main.async { PushReceiver.shared.start(wait: wait) }
         #endif
     }
 }

@@ -1,5 +1,5 @@
 import XCTest
-@testable import SimulatorPushHostCore
+import SimulatorPushCore
 
 final class PushLogParserTests: XCTestCase {
     private let parser = PushLogParser(typePath: "data.type")

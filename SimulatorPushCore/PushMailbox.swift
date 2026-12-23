@@ -1,3 +1,4 @@
+#if targetEnvironment(simulator) || os(macOS)
 import Foundation
 
 /// The folders that carry a push from the host to the app, inside the app's
@@ -10,9 +11,6 @@ import Foundation
 public struct PushMailbox: Sendable {
     public static let darwinNotificationName = "com.simnap.simulator-push.message"
 
-    /// How long a message waits for the app. After that the host withdraws it.
-    public static let deliveryTimeout: TimeInterval = 5
-
     public let root: URL
 
     public init(containerURL: URL) {
@@ -23,7 +21,17 @@ public struct PushMailbox: Sendable {
     public var started: URL { root.appendingPathComponent("started", isDirectory: true) }
     public var completed: URL { root.appendingPathComponent("completed", isDirectory: true) }
 
-    public func createFolders() throws {
+    /// Puts a message in the inbox until `expiresAt`, which is kept as the date of
+    /// the file. Written under a hidden name first, so the app never reads half of it.
+    public func send(_ payload: Data, name: String, expiresAt: Date) throws {
+        try createFolders()
+        let hidden = inbox.appendingPathComponent(".\(name)")
+        try payload.write(to: hidden)
+        try FileManager.default.setAttributes([.modificationDate: expiresAt], ofItemAtPath: hidden.path)
+        try FileManager.default.moveItem(at: hidden, to: inbox.appendingPathComponent(name))
+    }
+
+    private func createFolders() throws {
         for folder in [inbox, started, completed] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
@@ -38,14 +46,15 @@ public struct PushMailbox: Sendable {
     }
 
     /// Names in delivery order. Hidden files are messages still being written.
-    /// An old message was left by a bridge that is gone, so it is not delivered.
+    /// An expired message was left by a bridge that is gone, so it is not delivered.
     public func pendingNames(now: Date = Date()) -> [String] {
         let files = FileManager.default
         let names = (try? files.contentsOfDirectory(atPath: inbox.path)) ?? []
         return names.filter { name in
             let attributes = try? files.attributesOfItem(atPath: inbox.appendingPathComponent(name).path)
-            guard !name.hasPrefix("."), let sentAt = attributes?[.modificationDate] as? Date else { return false }
-            return now.timeIntervalSince(sentAt) <= Self.deliveryTimeout
+            guard !name.hasPrefix("."), let expiresAt = attributes?[.modificationDate] as? Date else { return false }
+            return now <= expiresAt
         }.sorted()
     }
 }
+#endif

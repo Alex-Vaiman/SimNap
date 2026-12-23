@@ -10,24 +10,21 @@ struct PushDelivery {
     let app: String
     let type: String?
     let mailbox: PushMailbox
-    let sentAt: Date
-    /// Whether the app took the message.
-    private(set) var wasDelivered = false
+    let expiresAt: Date
+    /// When the app took the message.
+    private var deliveredAt: Date?
+    var wasDelivered: Bool { deliveredAt != nil }
 
     let name: String
 
-    init(id: Int, app: String, type: String?, payload: Data, mailbox: PushMailbox, runID: String, now: Date = Date()) throws {
+    init(id: Int, app: String, type: String?, payload: Data, mailbox: PushMailbox, runID: String, expiresAt: Date) throws {
         self.id = id
         name = "\(runID)-\(String(format: "%06d", id)).json"
         self.app = app
         self.type = type
         self.mailbox = mailbox
-        sentAt = now
-        try mailbox.createFolders()
-        // Written under a hidden name first, so the app never reads half a file.
-        let hidden = mailbox.inbox.appendingPathComponent(".\(name)")
-        try payload.write(to: hidden)
-        try FileManager.default.moveItem(at: hidden, to: mailbox.inbox.appendingPathComponent(name))
+        self.expiresAt = expiresAt
+        try mailbox.send(payload, name: name, expiresAt: expiresAt)
     }
 
     /// What is new since the last call, and whether anything can still change.
@@ -39,20 +36,21 @@ struct PushDelivery {
         let isCompleted = files.fileExists(atPath: mailbox.completed.appendingPathComponent(name).path)
 
         if (isStarted || isCompleted) && !wasDelivered {
-            wasDelivered = true
+            deliveredAt = now
             outcomes.append(.delivered)
         }
         if isCompleted { return (outcomes + [.completed], true) }
 
-        let age = now.timeIntervalSince(sentAt)
-        if wasDelivered {
-            return age > Self.completionTimeout ? (outcomes + [.interrupted], true) : (outcomes, false)
+        if let deliveredAt = deliveredAt {
+            let isOverdue = now.timeIntervalSince(deliveredAt) > Self.completionTimeout
+            return isOverdue ? (outcomes + [.interrupted], true) : (outcomes, false)
         }
-        guard age > PushMailbox.deliveryTimeout else { return (outcomes, false) }
+        let overdue = now.timeIntervalSince(expiresAt)
+        guard overdue > 0 else { return (outcomes, false) }
         do {
             // Fails when the app took the message at this very moment.
             try files.removeItem(at: mailbox.inbox.appendingPathComponent(name))
-        } catch where files.fileExists(atPath: mailbox.root.path) && age <= Self.completionTimeout {
+        } catch where files.fileExists(atPath: mailbox.root.path) && overdue <= Self.completionTimeout {
             return (outcomes, false)
         } catch {
             // The app was removed or reinstalled with its data.
