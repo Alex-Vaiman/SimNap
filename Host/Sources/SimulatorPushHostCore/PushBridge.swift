@@ -76,7 +76,7 @@ public final class PushBridge: @unchecked Sendable {
     ) {
         self.udid = udid
         self.bundleID = bundleID
-        self.wait = wait
+        self.wait = max(wait, SimulatorPush.minimumWait)
         self.onEvent = onEvent
         parser = PushLogParser(typePath: typePath)
     }

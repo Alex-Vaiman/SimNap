@@ -73,17 +73,17 @@ struct LocalPushStream {
         guard
             let message = record["eventMessage"] as? String,
             let (app, push) = parser.parse(message),
-            app == bundleID,
-            !PushBridgeLock.isServed(bundleID, file: bridgeLock)
+            app == bundleID
         else { return }
+        let arrivedAt = (record["timestamp"] as? String).flatMap(timestamps.date(from:)) ?? Date()
+        guard !PushBridgeLock.isServed(bundleID, at: arrivedAt, file: bridgeLock) else { return }
         switch push {
         case .visible:
             return
         case .incomplete, .unreadable:
             NSLog("SimNap: a silent push arrived, but its content was cut. It was not delivered.")
         case .complete(_, let payload, _):
-            let arrivedAt = (record["timestamp"] as? String).flatMap(timestamps.date(from:))
-            onPush(payload, arrivedAt ?? Date())
+            onPush(payload, arrivedAt)
         }
     }
 

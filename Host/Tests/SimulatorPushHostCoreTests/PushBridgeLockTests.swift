@@ -14,7 +14,9 @@ final class PushBridgeLockTests: XCTestCase {
         try FileManager.default.removeItem(at: folder)
     }
 
-    private func isServed() -> Bool { PushBridgeLock.isServed("com.example.app", file: file) }
+    private func isServed(at date: Date = Date()) -> Bool {
+        PushBridgeLock.isServed("com.example.app", at: date, file: file)
+    }
 
     func testTheAppAndTheBridgeUseTheSameFile() throws {
         XCTAssertEqual(
@@ -35,6 +37,7 @@ final class PushBridgeLockTests: XCTestCase {
         XCTAssertFalse(isServed())
         PushBridgeLock.serve("com.example.app", lock: lock)
         XCTAssertTrue(isServed())
+        XCTAssertFalse(isServed(at: Date(timeIntervalSinceNow: -60)), "a push from before the bridge")
 
         close(lock)
         XCTAssertFalse(isServed(), "the bridge ended and left its text in the file")

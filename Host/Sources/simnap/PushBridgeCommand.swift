@@ -24,7 +24,7 @@ struct PushBridgeCommand: ParsableCommand {
     @Option(name: .customLong("type-path"), help: "Where the payload holds the type of the push, for example data.type.")
     var typePath: String?
 
-    @Option(help: "Seconds that a push waits for its app to come to the foreground.")
+    @Option(help: "Seconds that a push waits for its app to come to the foreground, at least 5.")
     var wait: Double = SimulatorPush.defaultWait
 
     func run() throws {

@@ -339,7 +339,7 @@ One JSON object per line, until you stop it with Ctrl-C:
 
 - `--app <bundle ID>` delivers the pushes of one app only.
 - `--wait <seconds>` changes how long a push waits for its app to come to the
-  foreground. The default is 5 minutes.
+  foreground. The default is 5 minutes, and the minimum is 5 seconds.
 - `--type-path data.type` says where your payload holds its type, so it appears
   in `type`. A field that holds JSON as text can be part of the path.
 
